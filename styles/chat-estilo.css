@@ -2316,3 +2316,19 @@ body.t20ah-chat-estilo #chat .chat-message:not(:nth-last-child(-n + 15)) {
   content-visibility: auto;
   contain-intrinsic-size: auto 160px;
 }
+
+
+/* ---------- card da rolagem de Sangrando: card padrão do módulo, largura total, com a rolagem no padrão das outras ---------- */
+.t20ah-sangra-msg .message-content { padding: 0 !important; margin: 0 !important; width: 100% !important; max-width: none !important; }
+.t20ah-sangra-msg .t20ah-card { margin: 0 !important; width: 100% !important; max-width: none !important; box-sizing: border-box; }
+.t20ah-sangra-msg .t20ah-card > .roll { margin: 0 !important; padding: 0.4em 0.6em 0.6em !important; }
+.t20ah-sangra-msg .t20ah-card > .roll .dice-flavor { display: none !important; }
+
+/* cores da rolagem seguem o vermelho do card */
+.t20ah-sangra-msg { --cor: #e5484d; --t20c-ouro: #ff8a90; }
+.t20ah-sangra-msg .t20ah-card .dice-tooltip, .t20ah-sangra-msg .t20ah-card .dice-tooltip * { border-color: color-mix(in srgb, #e5484d 70%, transparent) !important; }
+.t20ah-sangra-msg .t20ah-card .dice-tooltip { background: color-mix(in srgb, #e5484d 12%, #0d0f14) !important; }
+.t20ah-sangra-msg .t20ah-card .part-flavor { background: color-mix(in srgb, #e5484d 35%, #14080a) !important; color: #ffd2d6 !important; border-color: #e5484d !important; }
+.t20ah-sangra-msg .t20ah-card .roll.die, .t20ah-sangra-msg .t20ah-card .dice-rolls .die { border-color: #e5484d !important; color: #fff !important; background: color-mix(in srgb, #e5484d 25%, #14080a) !important; }
+.t20ah-sangra-msg .t20ah-card .apply-dmg { border-color: color-mix(in srgb, #e5484d 60%, transparent) !important; }
+.t20ah-sangra-msg .t20ah-card .apply-dmg i { color: #ff8a90 !important; }

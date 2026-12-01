@@ -10,7 +10,10 @@
  */
 
 import { CONDICOES_T20 } from "./condicoes-t20.js";
+import { ativarHooks as ativarVisao } from "./visao/hooks.mjs";
+import "./visao/main.mjs"; // Visão e Camuflagem: só entra em ação quando a opção "visaoAtiva" estiver ligada
 import { CATEGORIAS_ACOES } from "./acoes-t20.js";
+import { inspecionarConjurador, temVisaoMisticaNaFicha, distanciaGrid } from "./visao/visao-mistica.mjs";
 import { GEN } from "./acoes-gen.js";
 
 const ID = "t20-acoes-hud";
@@ -182,6 +185,21 @@ function usaMagias(actor) {
   } catch (err) {
     return false;
   }
+}
+
+const NOME_ATRIBUTO = { for: "Força", des: "Destreza", con: "Constituição", int: "Inteligência", sab: "Sabedoria", car: "Carisma" };
+
+/** Modificador do atributo (chave de 3 letras) do personagem, ou null. */
+function modAtributoDoAtor(actor, chave) {
+  const s = actor?.system ?? {};
+  let rd = {};
+  try { rd = actor.getRollData?.() ?? {}; } catch (err) { /* ignora */ }
+  const at = s.atributos?.[chave];
+  for (const v of [rd?.[chave], rd?.atributos?.[chave]?.value, at?.value, at?.mod, at?.total, at?.final]) {
+    const n = numOuNulo(v);
+    if (n !== null) return n;
+  }
+  return null;
 }
 
 function cdMagias(actor) {
@@ -701,7 +719,7 @@ class AcoesHUD {
     });
 
     this.el = el;
-    new ResizeObserver(() => MenuAcoes.posicionar()).observe(el); // acompanha recolher/expandir
+    new ResizeObserver(() => { MenuAcoes.posicionar(); this.atualizarFixa(); }).observe(el); // acompanha recolher/expandir
     return el;
   }
 
@@ -873,7 +891,7 @@ class AcoesHUD {
     const g = this.garantirGaveta();
     const t = this.alvo();
     const hud = this.el;
-    const visivel = !!t && !!hud && !hud.classList.contains("oculto") && !hud.classList.contains("recolhido");
+    const visivel = !!t && !!hud && !hud.classList.contains("oculto") && !hud.classList.contains("recolhido") && !cfg("esconderGaveta");
     hud?.classList.toggle("com-gaveta", visivel);
     if (!visivel) {
       g.classList.add("oculto");
@@ -1241,22 +1259,15 @@ class AcoesHUD {
     const lim = limitePm(actor, { magia: false });
     const limMagia = limitePm(actor, { magia: true });
     // selo de limite: losango colorido por categoria, com o(s) ícone(s) de identificação acima (habilidade, arcana, divina, universal)
-    const ICONE_LIM = { hab: "fa-hand-fist", arc: "fa-wand-sparkles", div: "fa-sun", uni: "fa-star", mundo: "fa-rocket" };
+    const ICONE_LIM = { hab: "fa-hand-fist", arc: "fa-wand-sparkles", div: "fa-hands-praying", uni: "fa-star", mundo: "fa-rocket" };
     const COR_LIM = { hab: "#4aa3df", arc: "#a98ae6", div: "#e8c547", uni: "#5fc9b0", mundo: "#e07a5f" };
     const escurecer = (hex, f) => `#${[1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * f).toString(16).padStart(2, "0")).join("")}`;
     const seloLimite = (valor, chaves, titulo) => {
-      const cores = chaves.map((k) => COR_LIM[k]);
-      // cores bem definidas: uma categoria = cor sólida; várias = fatias de pizza, uma por categoria (a partir do topo, no sentido horário)
-      const gid = `lg${++AcoesHUD._gradLim}`;
-      const n = cores.length;
-      const ponto = (g) => `${(12 + 22 * Math.cos(((g - 90) * Math.PI) / 180)).toFixed(2)} ${(14 + 22 * Math.sin(((g - 90) * Math.PI) / 180)).toFixed(2)}`;
-      const fatias = n === 1
-        ? `<rect x="0" y="0" width="24" height="28" fill="${cores[0]}"/>`
-        : cores.map((c, i) => `<path d="M12 14 L${ponto((i / n) * 360)} A22 22 0 0 1 ${ponto(((i + 1) / n) * 360)} Z" fill="${c}"/>`).join("");
-      return `<span class="pm-lim-grupo" title="${esc(titulo)}">` +
-        `<span class="pm-lim-ico">${chaves.map((k) => `<i class="fa-solid ${ICONE_LIM[k]}" style="color:${COR_LIM[k]};filter:drop-shadow(0 0 0.25em ${COR_LIM[k]})"></i>`).join("")}</span>` +
-        `<span class="rd-escudo cd-selo pm-lim-selo"><span class="rd-corpo"><svg viewBox="0 0 24 28" aria-hidden="true"><defs><clipPath id="${gid}"><path d="M12 0.8 23.2 14 12 27.2 0.8 14z"/></clipPath></defs>` +
-        `<g clip-path="url(#${gid})">${fatias}</g><path d="M12 0.8 23.2 14 12 27.2 0.8 14z" fill="none" stroke="#0d0f14" stroke-width="1.4" stroke-linejoin="round"/></svg><b class="n${String(valor).length}">${valor}</b></span></span></span>`;
+      // pílula: ícones das categorias à esquerda (cada um na sua cor), valor ao centro e uma barra embaixo dividida nas cores das categorias
+      const icones = chaves.map((k) => `<i class="fa-solid ${ICONE_LIM[k]}" style="color:${COR_LIM[k]}"></i>`).join("");
+      const barra = chaves.map((k) => `<i style="background:${COR_LIM[k]}"></i>`).join("");
+      return `<span class="pm-lim" title="${esc(titulo)}"><span class="pm-lim-ics n${chaves.length}">${icones}</span>` +
+        `<span class="pm-lim-val"><b>${valor}</b><small>PM</small></span><span class="pm-lim-barra">${barra}</span></span>`;
     };
     // um selo por valor distinto: habilidades, magias arcanas, divinas e universais; categorias com o mesmo valor dividem o selo
     const grupos = new Map();
@@ -1299,12 +1310,12 @@ class AcoesHUD {
       return seloLimite(valor, [...new Set(g.chaves)], titulo);
     });
     const chips = [
-      ...selosLimite,
       def != null
         ? `<span class="def-grupo" title="Defesa e bônus de defesa"><span class="def-escudo n${String(def).length}" title="Defesa total: ${defBase} da ficha${bonusDef ? ` ${bonusDef > 0 ? "+" : "−"} ${Math.abs(bonusDef)} de bônus da HUD` : ""}"><svg viewBox="0 0 24 28" aria-hidden="true"><path d="M12 1.2 22 4.6V13c0 6.6-4.3 11.2-10 13.8C6.3 24.2 2 19.6 2 13V4.6z"/></svg><b>${def}</b></span>` +
           `<span class="chip defb ${bonusDef ? "ativo" : ""}" title="Bônus de defesa (só na HUD, não altera a ficha). Digite um valor, ou +2 / -2 para somar."><button type="button" class="defstep" data-defstep="-1" title="Diminuir 1">−</button><input type="text" inputmode="numeric" autocomplete="off" data-defbonus value="${bonusDef}"><button type="button" class="defstep" data-defstep="1" title="Aumentar 1">+</button></span></span>`
         : "",
       ...chipsRD,
+      ...selosLimite,
       cd != null && usaMagias(actor)
         ? `<span class="rd-escudo cd-selo" title="CD das magias: ${cd}"><i class="rd-tipo fa-solid fa-wand-sparkles"></i>` +
           `<span class="rd-corpo"><svg viewBox="0 0 24 28" aria-hidden="true"><path d="M12 1 22.5 7v14L12 27 1.5 21V7z"/></svg><b class="n${String(cd).length}">${cd}</b></span></span>`
@@ -1511,6 +1522,7 @@ class AcoesHUD {
     this._ultimo = chaveVisual;
     el.querySelectorAll?.(".rec-flutua").forEach((n) => n.addEventListener("animationend", () => n.remove(), { once: true }));
     this.aplicarPosicao();
+    if (cfg("fixarHud")) { requestAnimationFrame(() => this.atualizarFixa()); setTimeout(() => this.atualizarFixa(), 450); }
     this.atualizarTempo();
     MenuAcoes.sincronizar();
     this.renderGaveta();
@@ -1712,9 +1724,24 @@ class AcoesHUD {
     el.style.translate = "none";
   }
 
+  /** Com "fixar", a HUD fica no centro embaixo e a barra de macros sobe para ficar acima dela. */
+  static atualizarFixa() {
+    const fixa = !!cfg("fixarHud");
+    document.body.classList.toggle("t20ah-fixa", fixa);
+    const h = fixa && this.el && !this.el.classList.contains("oculto") ? Math.ceil(this.el.offsetHeight) : 0;
+    document.documentElement.style.setProperty("--t20ah-h", `${h}px`);
+    const w = fixa && this.el && !this.el.classList.contains("oculto") ? Math.ceil(this.el.offsetWidth) : 0;
+    document.documentElement.style.setProperty("--t20ah-w", `${w}px`);
+    const hb = document.getElementById("hotbar");
+    const hw = fixa && hb ? Math.ceil(hb.getBoundingClientRect().width) : 0;
+    document.documentElement.style.setProperty("--t20ah-hw", `${hw}px`);
+    if (fixa && hb && !hb._t20ro) { hb._t20ro = new ResizeObserver(() => AcoesHUD.atualizarFixa()); hb._t20ro.observe(hb); }
+  }
+
   static aplicarPosicao() {
     const el = this.el;
-    const p = game.settings.get(ID, "posicao");
+    this.atualizarFixa();
+    const p = cfg("fixarHud") ? null : game.settings.get(ID, "posicao");
     if (p && Number.isFinite(p.left) && Number.isFinite(p.top)) {
       this.posicionar(
         clamp(p.left, 0, window.innerWidth - el.offsetWidth),
@@ -1728,7 +1755,7 @@ class AcoesHUD {
   }
 
   static iniciarArraste(ev) {
-    if (ev.target.closest("button")) return;
+    if (ev.target.closest("button") || cfg("fixarHud")) return;
     const el = this.el;
     const r = el.getBoundingClientRect();
     const dx = ev.clientX - r.left;
@@ -1790,7 +1817,7 @@ const htmlRegra = (a) =>
 
 /* ---------- Condições (Caído) e armas (Golpe de Misericórdia) ---------- */
 
-const CONDICOES = { caido: /caid|prone/, fatigado: /fatigad|fatigue/, exausto: /exaust/, desprevenido: /desprevenid|flat-?footed|unaware/, agarrado: /agarrad|grappl|grabbed/, sangrando: /sangr|bleed/, abalado: /abalad|shaken/, apavorado: /apavorad|frightened|panic/ };
+const CONDICOES = { caido: /caid|prone/, fatigado: /fatigad|fatigue/, exausto: /exaust/, desprevenido: /desprevenid|flat-?footed|unaware/, agarrado: /agarrad|grappl|grabbed/, sangrando: /sangr|bleed/, abalado: /abalad|shaken/, apavorado: /apavorad|frightened|panic/, surpreendido: /surpreend|surpres[oa]|surprise/ };
 
 /** Id da condição nos efeitos de status do Foundry (procura pelo id e pelo nome). */
 function acharCondicao(chave) {
@@ -1893,6 +1920,7 @@ function podeUsarAcao(acao, actor) {
 
 /** A ação aparece na HUD? As "apenas treinado" aparecem para todos (esmaecidas se não treinado), salvo se a opção estiver desligada. */
 function acaoDisponivel(acao, actor) {
+  if (acao?.requer === "visaoMistica") return !!cfg("visaoAtiva") && !!actor && temVisaoMisticaNaFicha(actor);
   return podeUsarAcao(acao, actor) || !!cfg("mostrarNaoTreinadas");
 }
 
@@ -2625,6 +2653,17 @@ async function resolverPassarInimigo(d) {
 }
 
 /** Pede ao Mestre ativo (por socket) que resolva o teste; devolve a resposta ou null. */
+/** Janela do Mestre: escolhe qual criatura, em alcance médio, a Visão Mística vai analisar. Devolve o id do token ou null. */
+async function escolherAlvoVisaoMistica({ observador = "", alcance = 9, candidatos = [], marcado = null, cor = "#4db6e6", sub = "" } = {}) {
+  const linhas = candidatos.map((c, i) => `<label class="ec-check"><input type="radio" name="vm" value="${esc(c.id)}" ${(marcado ? c.id === marcado : i === 0) ? "checked" : ""}><span class="ec-cx"></span><img src="${esc(c.img)}" alt="" class="ec-mini"><span>${esc(c.nome)}${c.oculto ? " <small>(oculto)</small>" : ""} <small>${Number(c.dist).toFixed(1).replace(".", ",")} m</small></span></label>`).join("");
+  return janelaModulo({
+    titulo: "Visão Mística", sub: sub || observador, cor, icone: "fa-eye", ok: "Analisar",
+    texto: `Escolha a criatura em <b>alcance médio</b> (${alcance} m) que <b>${esc(observador)}</b> vai analisar. O resultado mostra se ela lança magias e a aura das magias de círculo mais alto.`,
+    corpo: linhas,
+    coletar: (ov) => ov.querySelector('input[name="vm"]:checked')?.value ?? null
+  });
+}
+
 function pedirAoMestre(tipo, dados, espera) {
   return new Promise((resolve) => {
     if (!game.users.activeGM) {
@@ -2779,7 +2818,7 @@ function janelaModulo({ titulo, sub = "", texto = "", corpo = "", cor = "#e0b85c
     };
     ov.addEventListener("click", (ev) => {
       if (ev.target.closest('[data-ec="ok"]')) return confirmar();
-      if (ev.target.closest('[data-ec="cancelar"]') || ev.target.classList.contains("ec-fundo")) fim(vazioAoCancelar);
+      if (ev.target.closest('[data-ec="cancelar"]') || (ev.target.classList.contains("ec-fundo") && !ov.dataset.ocupado)) fim(vazioAoCancelar);
     });
     document.addEventListener("keydown", tecla, true);
     document.body.appendChild(ov);
@@ -4281,6 +4320,42 @@ class MenuAcoes {
     return { html: `<div class="tc-bloco">${linhas.join("")}</div>`, rolls: [], max };
   }
 
+  /** Visão Mística: gasta uma ação de movimento para descobrir se uma criatura (alcance médio) conjura e qual é a aura das magias mais altas dela. */
+  static async visaoMistica(cat, acao, alvo) {
+    const obs = alvo.doc?.object ?? canvas.tokens?.get(alvo.doc?.id);
+    if (!obs) return ui.notifications.warn("Selecione o token que usa a Visão Mística.");
+    const nome = alvo.doc.name ?? alvo.actor.name;
+    // criaturas ao alcance (médio) que o personagem pode perceber; o Mestre escolhe qual será analisada
+    const alcance = Number(game.settings.get(ID, "alcanceMedio")) || 9;
+    const candidatos = (canvas.tokens?.placeables ?? [])
+      .filter((tk) => tk !== obs && tk.actor && (game.user.isGM || (tk.isVisible && !tk.document.hidden)))
+      .map((tk) => ({ id: tk.id, nome: tk.name, img: tk.document.texture?.src ?? tk.actor.img ?? "icons/svg/mystery-man.svg", dist: distanciaGrid(obs.center, tk.center), oculto: !!tk.document.hidden }))
+      .filter((c) => c.dist <= alcance)
+      .sort((x, y) => x.dist - y.dist);
+    if (!candidatos.length) return ui.notifications.warn(`Nenhuma criatura que ${nome} possa perceber está em alcance médio (${alcance} m).`);
+    const marcado = [...(game.user.targets ?? [])].find((x) => x !== obs)?.id ?? null;
+    const dadosEscolha = { observador: nome, alcance, candidatos, marcado, cor: cat.cor, sub: `${cat.singular} · ${nome}` };
+    const escolhido = game.user.isGM
+      ? await escolherAlvoVisaoMistica(dadosEscolha)
+      : (await pedirAoMestre("vm-pedir", dadosEscolha, "Aguardando o Mestre escolher quem a Visão Mística vai analisar…"))?.id;
+    if (!escolhido) return; // cancelou: nada é gasto
+    const mirado = canvas.tokens.get(escolhido);
+    await inspecionarConjurador(obs, mirado, {
+      cor: cat.cor,
+      aoValidar: async () => {
+        if (alvo.c && alvo.turno) {
+          if (!AcoesHUD.aplicar(cat.gasta, "gastar", getEstado(alvo.c), temExtra(alvo.actor))) {
+            ui.notifications.warn(`${nome} não tem ${NOMES[cat.gasta]} disponível.`);
+            return false;
+          }
+          return !!(await AcoesHUD.usar(cat.gasta, "gastar", acao.nome, false));
+        }
+        if (alvo.c) { ui.notifications.warn(`${nome} só pode usar ${acao.nome} no próprio turno.`); return false; }
+        return true; // fora de combate: nenhuma ação é gasta
+      }
+    });
+  }
+
   /** Usa a ação: gasta o tipo correspondente na HUD (se estiver no turno), aplica efeitos e manda o card ao chat. */
   static async executar(catId, i) {
     const cat = CATEGORIAS_ACOES.find((c) => c.id === catId);
@@ -4290,6 +4365,7 @@ class MenuAcoes {
     const nome = alvo.doc.name ?? alvo.actor.name;
     if (!acaoDisponivel(acao, alvo.actor)) return ui.notifications.warn(`${nome} não é treinado em ${NOMES_PERICIAS[acao.treinada] ?? acao.treinada}: ${acao.nome} é apenas para treinados.`);
 
+    if (acao.especial === "visaoMistica") return this.visaoMistica(cat, acao, alvo);
     if (acao.especial === "levantarRapido") return this.levantarRapido(cat, acao, alvo);
     if (acao.especial === "necropsia") return this.necropsia(cat, acao, alvo);
     if (acao.especial === "cuidadosProlongados") return this.cuidadosProlongados(cat, acao, alvo);
@@ -5813,6 +5889,33 @@ Hooks.once("init", () => {
     default: false,
     onChange: () => { AcoesHUD.render(); }
   });
+  game.settings.register(ID, "visaoAtiva", {
+    name: "Ativar Visão e Camuflagem",
+    hint: "Liga o recurso de visão na penumbra e no escuro, Visão Mística, camuflagem leve/total nos ataques, efeitos de luz e interiores. Exige recarregar.",
+    scope: "world", config: true, type: Boolean, default: false, requiresReload: true
+  });
+  game.settings.register(ID, "surpresaAuto", {
+    name: "Rodada de surpresa automática",
+    hint: "Ao iniciar o combate, o Mestre escolhe quem está surpreendido. Eles recebem a condição Surpreendido, têm o turno pulado na primeira rodada e perdem a condição ao começar a segunda.",
+    scope: "world", config: true, type: Boolean, default: true
+  });
+  game.settings.register(ID, "expandirNoTurno", {
+    name: "Expandir no meu turno e recolher ao encerrar",
+    hint: "A HUD abre sozinha quando começa o turno do personagem e recolhe quando o turno termina.",
+    scope: "client", config: true, type: Boolean, default: false
+  });
+  game.settings.register(ID, "fixarHud", {
+    name: "Fixar a HUD no centro, embaixo",
+    hint: "Mantém a HUD no centro da parte de baixo da tela (sem arrastar) e sobe a barra de macros para ficar em cima dela.",
+    scope: "client", config: true, type: Boolean, default: false,
+    onChange: () => { AcoesHUD.aplicarPosicao(); AcoesHUD.render(); }
+  });
+  game.settings.register(ID, "esconderGaveta", {
+    name: "Esconder a gaveta de dano",
+    hint: "Esconde a gaveta de dano, cura e mana que desliza na lateral da HUD.",
+    scope: "client", config: true, type: Boolean, default: false,
+    onChange: () => AcoesHUD.render()
+  });
   game.settings.register(ID, "nomesAtalhos", {
     name: "Mostrar os nomes dos itens nos atalhos",
     hint: "Mostra o nome ao lado do ícone de cada arma, magia e poder nos atalhos. Se o nome não couber, ele desliza ao passar o mouse para mostrar o texto todo.",
@@ -6170,7 +6273,7 @@ Hooks.once("init", () => {
 
 const GRUPOS_CONFIG = [
   ["Chat e cards", "fa-comments", ["estiloChat", "estiloChatLocal", "corFichaChat", "resultadoParaJogadores", "animarDanoTodos", "menuAnimacoesJogadores", "cardAcoes", "anunciarChat", "condicoesPopup"]],
-  ["HUD", "fa-id-card", ["mostrarGM", "imagem", "layoutCombate", "menuAcoes", "nomesAtalhos", "armasNaoEquipadas", "universaisContamComo", "mostrarNaoTreinadas", "escala"]],
+  ["HUD", "fa-id-card", ["mostrarGM", "imagem", "layoutCombate", "menuAcoes", "visaoAtiva", "surpresaAuto", "expandirNoTurno", "fixarHud", "esconderGaveta", "nomesAtalhos", "armasNaoEquipadas", "universaisContamComo", "mostrarNaoTreinadas", "escala"]],
   ["Combate e regras", "fa-swords", ["limitarMovimento", "gastoMovimentoMestre", "bloquearForaDoTurno", "gastarPorItem", "deslocamentoPadrao", "metrosPorQuadrado", "regrasParaMestre"]],
   ["Tempo do turno e som", "fa-hourglass-half", ["tempoMaximo", "passarAoFim", "somArquivo", "somVolume", "somQuemOuve"]],
   ["Painel de Efeitos (Mestre)", "fa-wand-sparkles", ["painelEfeitos"]],
@@ -6222,7 +6325,7 @@ Hooks.once("ready", () => {
   game.socket.on(`module.${ID}`, async (data, userId) => {
     // aviso ao Mestre: todo pedido que exige uma escolha dele avisa na tela (e no console), mesmo que a janela demore
     const ROTULOS_PEDIDO = {
-      "empurrar-pedir": "aprovar um empurrão", "manobra-pedir": "escolher o alvo/teste de uma manobra", "identificar-pedir": "dizer o tipo de uma criatura",
+      "empurrar-pedir": "aprovar um empurrão", "vm-pedir": "escolher quem a Visão Mística vai analisar", "manobra-pedir": "escolher o alvo/teste de uma manobra", "identificar-pedir": "dizer o tipo de uma criatura",
       "passar-pedir": "escolher o inimigo de Passar por Inimigo", "necropsia-pedir": "definir a causa da morte", "condicao-aprovar": "permitir uma condição",
       "cd-pedir": "definir uma dificuldade", "gen-oposto-pedir": "escolher a criatura de um teste oposto", "finta-pedir": "escolher quem resiste à finta", "alvo-pedir": "escolher o personagem alvo da ação"
     };
@@ -6232,6 +6335,13 @@ Hooks.once("ready", () => {
         console.log(`${ID} | pedido ao Mestre: ${data.tipo}`, data);
         ui.notifications.info(`${game.users.get(userId)?.name ?? "Um jogador"} aguarda o Mestre ${ROTULOS_PEDIDO[data.tipo]}.`);
       }
+    }
+    if (data?.tipo === "vm-pedir") {
+      if (!game.user.isActiveGM) return;
+      let id = null;
+      try { id = await escolherAlvoVisaoMistica(data.dados ?? {}); } catch (err) { console.error(`${ID} | escolha da Visão Mística`, err); }
+      game.socket.emit(`module.${ID}`, { tipo: "finta-resposta", reqId: data.reqId, para: userId, resultado: { id: id ?? null } });
+      return;
     }
     if (data?.tipo === "empurrar-pedir") {
       if (!game.user.isActiveGM) return;
@@ -6438,7 +6548,13 @@ function secaoPericiasHud(actor) {
       ${icones(pr)}<span class="pr-n">${esc(pr.nome)}</span><span class="pr-a">${esc(atributoDaPericia(actor, pr.chave))}</span><span class="pr-b">${fmtB(pr.bonus)}</span></button>`;
   const saves = ["fort", "refl", "vont"].map((k) => todas.find((x) => x.chave === k)).filter(Boolean);
   const resto = todas.filter((x) => !["fort", "refl", "vont"].includes(x.chave));
-  return `${saves.length ? `<div class="pr-titulo">Testes de Resistência</div>${saves.map(linha).join("")}` : ""}
+  const baseCD = 10 + Math.floor((nivelDoAtor(actor) || 0) / 2);
+  const cdsAtr = Object.keys(NOME_ATRIBUTO).map((k) => ({ k, mod: modAtributoDoAtor(actor, k) })).filter((x) => x.mod !== null);
+  const blocoCD = cdsAtr.length
+    ? `<div class="pr-titulo" title="CD dos efeitos que você gera: 10 + metade do nível + atributo">CD por atributo</div><div class="pr-cds">${cdsAtr.map((x) =>
+      `<span class="pr-cd" title="${esc(`${NOME_ATRIBUTO[x.k]}: 10 + metade do nível (${Math.floor((nivelDoAtor(actor) || 0) / 2)}) + ${x.mod} = ${baseCD + x.mod}`)}"><em>${x.k.toUpperCase()}</em><b>${baseCD + x.mod}</b></span>`).join("")}</div>`
+    : "";
+  return `${blocoCD}${saves.length ? `<div class="pr-titulo">Testes de Resistência</div>${saves.map(linha).join("")}` : ""}
     <div class="pr-titulo">Perícias</div>${resto.map(linha).join("")}`;
 }
 
@@ -6887,6 +7003,127 @@ async function removerDefesaInvestida(c) {
 }
 
 /** Início de turno (só o Mestre ativo chama): reinicia o timer e renova as ações do combatente da vez. */
+/**
+ * Rodada de surpresa (só o Mestre ativo executa): ao iniciar o combate pergunta quem está surpreendido, aplica a condição,
+ * pula o turno deles na primeira rodada e remove a condição quando a segunda rodada começa.
+ */
+// evento "com Shift": o sistema rola direto, sem abrir o diálogo de configuração (que ficaria atrás da janela da surpresa)
+const SEM_DIALOGO = { shiftKey: true, ctrlKey: false, altKey: false, metaKey: false, preventDefault() {}, stopPropagation() {} };
+async function removerSurpresa(combat, ids) {
+  const cond = acharCondicao("surpreendido");
+  for (const id of ids) {
+    const a = combat.combatants.get(id)?.actor;
+    if (a && cond && a.statuses?.has?.(cond)) await a.toggleStatusEffect(cond, { active: false }).catch(() => {});
+  }
+}
+async function pularSurpreendido(combat) {
+  const ids = combat.getFlag(ID, "surpresa")?.ids ?? [];
+  if (!combat.started || combat.round !== 1 || !ids.length) return;
+  const atual = combat.combatant;
+  if (atual && ids.includes(atual.id) && combat.turns.some((x) => !ids.includes(x.id))) {
+    ui.notifications.info(`${atual.name} está surpreendido: o turno foi pulado.`);
+    await combat.nextTurn();
+  }
+}
+async function automacaoSurpresa(combat, changes) {
+  if (!game.user.isActiveGM) return;
+  if ((!combat.started || combat.round < 1) && combat.getFlag(ID, "surpresa")) { // combate reiniciado: limpa para perguntar de novo
+    await removerSurpresa(combat, combat.getFlag(ID, "surpresa")?.ids ?? []);
+    await combat.unsetFlag(ID, "surpresa");
+    return;
+  }
+  if (!combat.started || !cfg("surpresaAuto")) return;
+  const dados = combat.getFlag(ID, "surpresa");
+  // segunda rodada em diante: remove a condição de quem estava surpreendido
+  if (combat.round >= 2) {
+    if (dados?.ids?.length && !dados.fim) {
+      await combat.setFlag(ID, "surpresa", { ...dados, fim: true });
+      await removerSurpresa(combat, dados.ids);
+    }
+    return;
+  }
+  if (dados) return void (await pularSurpreendido(combat));
+  if (combat.round !== 1 || !("round" in changes || "turn" in changes || "started" in changes)) return;
+  await combat.setFlag(ID, "surpresa", { ids: [] }); // marca já, para não perguntar duas vezes
+  const todos = combat.turns.filter((c) => c.actor);
+  if (!todos.length) return;
+  const nunca = (c) => !!c.actor?.items?.some?.((i) => /esquiva\s+sobrenatural/.test(normalizar(i.name)));
+  const ehJogador = (c) => !!c.actor?.hasPlayerOwner || c.token?.disposition === (CONST.TOKEN_DISPOSITIONS?.FRIENDLY ?? 1);
+  const linhas = todos.map((c, i) => `<label class="ec-check" data-nome="${esc(normalizar(c.name))}"><input type="checkbox" name="s${i}" ${nunca(c) ? "disabled" : ""}><span class="ec-cx"></span><img src="${esc(c.img || c.actor?.img || "icons/svg/mystery-man.svg")}" alt="" class="ec-mini"><span>${esc(c.name)}${c.hidden ? " <small>(oculto)</small>" : ""}${nunca(c) ? " <small>(nunca fica surpreendido)</small>" : ""} <small class="sp-res" data-i="${i}"></small></span></label>`).join("");
+  const hostis = todos.filter((c) => !ehJogador(c));
+  const opcoesFurt = (hostis.length ? hostis : todos).map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
+  const rolagem = `<div class="sp-rolagem" style="margin:.3em 0 .6em;padding:.5em;border:1px solid rgba(255,255,255,.18);border-radius:.5em;display:grid;gap:.4em">
+    <b>Percebendo os inimigos (teste de Percepção)</b>
+    <label style="display:flex;gap:.4em;align-items:center">Contra <select name="sp-modo"><option value="cd">uma CD fixa</option><option value="furt">a Furtividade de um inimigo</option></select>
+      <input type="number" name="sp-cd" value="15" style="width:4.5em"><select name="sp-furt" style="display:none">${opcoesFurt}</select></label>
+    <label style="display:flex;gap:.4em;align-items:center">Quem rola <select name="sp-quem"><option value="jog">Jogadores e aliados</option><option value="npc">Inimigos</option><option value="todos">Todos</option></select></label>
+    <button type="button" class="sp-rolar"><i class="fa-solid fa-dice-d20"></i> Rolar Percepção e marcar quem falhar</button>
+  </div>`;
+  const r = await janelaModulo({
+    titulo: "Rodada de surpresa", sub: "Início do combate", icone: "fa-bolt", ok: "Confirmar",
+    texto: "Marque quem está <b>surpreendido</b> (ou role Percepção abaixo para decidir). Eles recebem a condição, perdem o turno na primeira rodada e voltam ao normal na segunda.",
+    corpo: `${rolagem}<input type="search" class="ec-busca" placeholder="Buscar pelo nome…">${linhas}`,
+    aoCriar: (ov) => {
+      ov.querySelector(".ec-busca")?.addEventListener("input", (ev) => {
+        const q = normalizar(ev.target.value);
+        ov.querySelectorAll("label.ec-check").forEach((l) => { l.style.display = !q || l.dataset.nome.includes(q) ? "" : "none"; });
+      });
+      const modo = ov.querySelector('select[name="sp-modo"]');
+      const alt = () => {
+        const f = modo.value === "furt";
+        ov.querySelector('select[name="sp-furt"]').style.display = f ? "" : "none";
+        ov.querySelector('input[name="sp-cd"]').style.display = f ? "none" : "";
+      };
+      modo?.addEventListener("change", alt);
+      const botao = ov.querySelector(".sp-rolar");
+      botao?.addEventListener("click", async () => {
+        botao.disabled = true;
+        ov.dataset.ocupado = "1";
+        try {
+          let cd = Number(ov.querySelector('input[name="sp-cd"]').value);
+          let furtId = null;
+          if (modo.value === "furt") {
+            furtId = ov.querySelector('select[name="sp-furt"]').value;
+            const inimigo = combat.combatants.get(furtId)?.actor;
+            const rf = inimigo ? await rolarPericiaNativa(inimigo, "furt", { privada: true, evento: SEM_DIALOGO }) : null;
+            if (!rf) return void ui.notifications.warn("Não foi possível rolar a Furtividade do inimigo.");
+            cd = Number(rf.roll.total);
+          }
+          if (!Number.isFinite(cd)) return void ui.notifications.warn("Informe uma CD válida.");
+          const quem = ov.querySelector('select[name="sp-quem"]').value;
+          for (let i = 0; i < todos.length; i++) {
+            const c = todos[i];
+            if (c.id === furtId || nunca(c)) continue;
+            if (quem === "jog" && !ehJogador(c)) continue;
+            if (quem === "npc" && ehJogador(c)) continue;
+            const rp = await rolarPericiaNativa(c.actor, "perc", { privada: true, evento: SEM_DIALOGO });
+            const caixa = ov.querySelector(`input[name="s${i}"]`);
+            const res = ov.querySelector(`.sp-res[data-i="${i}"]`);
+            if (!rp) { if (res) res.textContent = "(sem rolagem)"; continue; }
+            const total = Number(rp.roll.total);
+            const falhou = total < cd;
+            if (caixa) caixa.checked = falhou;
+            if (res) res.textContent = `Percepção ${total} ${falhou ? "✗ falhou" : "✓ percebeu"} (CD ${cd})`;
+          }
+        } catch (err) {
+          console.error(`${ID} | percepção da surpresa`, err);
+        } finally { botao.disabled = false; delete ov.dataset.ocupado; }
+      });
+    },
+    coletar: (ov) => todos.filter((c, i) => ov.querySelector(`input[name="s${i}"]`)?.checked && !nunca(c)).map((c) => c.id)
+  });
+  const ids = Array.isArray(r) ? r : [];
+  if (!ids.length) return;
+  await combat.setFlag(ID, "surpresa", { ids });
+  const cond = acharCondicao("surpreendido");
+  if (!cond) ui.notifications.warn("A condição Surpreendido não existe no sistema: o turno deles será pulado, mas sem a condição.");
+  for (const id of ids) {
+    const a = combat.combatants.get(id)?.actor;
+    if (a && cond && !a.statuses?.has?.(cond)) await a.toggleStatusEffect(cond, { active: true }).catch(() => {});
+  }
+  await pularSurpreendido(combat);
+}
+
 async function renovarAcoesDoTurno(combat) {
   combat.setFlag(ID, "turno", { chave: AcoesHUD.chaveTurno(combat), inicio: Date.now() }).catch(() => {});
   const c = combat.combatant;
@@ -6922,6 +7159,16 @@ Hooks.on("updateCombat", async (combat, changes) => {
     await renovarAcoesDoTurno(combat);
   }
   AcoesHUD.render();
+  // expande a HUD no turno do personagem e recolhe ao encerrá-lo (opção do usuário)
+  if (cfg("expandirNoTurno") && combat.started && ("turn" in changes || "round" in changes)) {
+    const t = AcoesHUD.alvo();
+    if (t?.c) {
+      const meu = combat.combatant?.id === t.c.id;
+      if (meu && cfg("recolhido")) game.settings.set(ID, "recolhido", false);
+      else if (!meu && anterior?.combatantId === t.c.id && !cfg("recolhido")) game.settings.set(ID, "recolhido", true);
+    }
+  }
+  try { await automacaoSurpresa(combat, changes); } catch (err) { console.error(`${ID} | surpresa`, err); }
 });
 
 Hooks.on("deleteCombat", async (combat) => {
@@ -9157,6 +9404,13 @@ function aplicarVisualHud() {
     #t20ah-gaveta .dn-titulo { background: ${t.bg2} !important; }
     #t20ah-gaveta .gv-aba { background: linear-gradient(90deg, ${t.bg1}, ${t.bg2}) !important; color: ${v.destaque} !important; border-color: color-mix(in srgb, ${v.destaque} 45%, transparent) !important; }
     #t20ah-gaveta:not(.aberta) .gv-corpo, #t20ah-gaveta:not(.aberta) .gv-interno { background: none !important; border: 0 !important; box-shadow: none !important; backdrop-filter: none !important; }
+    body.t20ah-fixa #hotbar { background: ${fundo} !important; border: 1px solid color-mix(in srgb, ${v.destaque} 45%, transparent) !important; border-bottom: 0 !important; border-radius: ${Number(v.cantos)}em ${Number(v.cantos)}em 0 0 !important; backdrop-filter: blur(${Number(v.desfoque)}px) !important; box-shadow: 0 -0.4em 1.2em rgba(0,0,0,.45) !important; padding: 4px 8px 4px !important; height: auto !important; min-height: 0 !important; align-items: flex-start !important; margin-bottom: -1px !important; }
+    body.t20ah-fixa #t20ah:not(.recolhido) { border-radius: ${Number(v.cantos)}em ${Number(v.cantos)}em 0 0 !important; }
+    body.t20ah-fixa #hotbar, body.t20ah-fixa #hotbar * { opacity: 1 !important; transition: none !important; }
+    body.t20ah-fixa #hotbar { margin: 0 !important; width: max-content; align-self: center; box-sizing: border-box; display: flex !important; justify-content: center; scale: 0.82; transform-origin: bottom center; }
+    body.t20ah-fixa #hotbar #action-bar, body.t20ah-fixa #hotbar .bar-controls { margin: 0 !important; padding: 0 !important; align-self: flex-start !important; background: none !important; border: 0 !important; box-shadow: none !important; }
+    body.t20ah-fixa #hotbar :is(.macro, li.slot, .slot) { background: rgba(0,0,0,.35) !important; border: 1px solid rgba(255,255,255,.22) !important; border-radius: 0.5em !important; overflow: hidden !important; box-shadow: none !important; }
+    body.t20ah-fixa #hotbar :is(.macro, li.slot, .slot):hover { border-color: #ffd76a !important; box-shadow: 0 0 0.6em rgba(255,215,106,.35) !important; }
     #t20ah .t20ah-cabeca { background: linear-gradient(90deg, color-mix(in srgb, ${faixa} 35%, transparent), transparent 75%) !important; border-bottom-color: color-mix(in srgb, ${v.destaque} 25%, transparent) !important; }
   `;
 }
@@ -9237,6 +9491,9 @@ function abrirVisualHud(btn) {
     <label class="vp-lin"><span>Destaque</span><input type="color" data-k="destaque" value="${v.destaque}"></label>
     <label class="vp-lin"><span>Faixa do topo</span><input type="color" data-k="faixa" value="${/^#[0-9a-f]{6}$/i.test(v.faixa ?? "") ? v.faixa : (TEMAS_HUD[v.tema]?.faixa ?? "#c0392b")}"></label>
     <label class="vp-lin vp-chk" title="Mostra o nome embaixo do ícone de cada arma, magia e poder nos atalhos"><span>Nomes nos atalhos</span><input type="checkbox" data-cfg="nomesAtalhos" ${cfg("nomesAtalhos") ? "checked" : ""}></label>
+    <label class="vp-lin vp-chk" title="Abre a HUD no seu turno e recolhe ao terminar"><span>Expandir no turno</span><input type="checkbox" data-cfg="expandirNoTurno" ${cfg("expandirNoTurno") ? "checked" : ""}></label>
+    <label class="vp-lin vp-chk" title="HUD fixa no centro embaixo, com a barra de macros acima"><span>Fixar no centro</span><input type="checkbox" data-cfg="fixarHud" ${cfg("fixarHud") ? "checked" : ""}></label>
+    <label class="vp-lin vp-chk" title="Esconde a gaveta de dano"><span>Esconder gaveta de dano</span><input type="checkbox" data-cfg="esconderGaveta" ${cfg("esconderGaveta") ? "checked" : ""}></label>
     <footer><button type="button" data-vp="padrao"><i class="fa-solid fa-rotate-left"></i> Restaurar padrão</button></footer>`;
   document.body.appendChild(pop);
   const r = btn.getBoundingClientRect();
@@ -9349,3 +9606,78 @@ setInterval(() => {
     try { t.textContent = foundry.utils.timeSince(Number(t.dataset.ts)); } catch (err) { /* sem relógio */ }
   });
 }, 30000);
+
+// HUD fixada: depois de recarregar a página, a altura da HUD e a barra de macros só se acertam quando tudo termina de carregar.
+// Recalcula em vários momentos (hotbar recriado, fontes, imagens, atrasos) para a posição já nascer certa.
+{
+  const refixar = () => AcoesHUD.atualizarFixa?.();
+  for (const h of ["renderHotbar", "renderMacroBar", "collapseHotbar", "canvasReady"]) Hooks.on(h, () => { refixar(); setTimeout(refixar, 300); });
+  Hooks.once("ready", () => { for (const ms of [0, 300, 800, 1500, 3000, 6000]) setTimeout(refixar, ms); });
+  window.addEventListener("load", () => { refixar(); setTimeout(refixar, 500); });
+  document.fonts?.ready?.then(refixar);
+}
+
+/* Card da rolagem de Sangrando: título com gota e o nome do personagem, em vermelho, com o resultado compacto */
+for (const hook of ["renderChatMessage", "renderChatMessageHTML"]) {
+  hookChat.on(hook, (message, html) => {
+    const element = html?.[0] ?? html;
+    const conteudo = element?.querySelector?.(".message-content");
+    const roll = conteudo?.querySelector?.(".roll");
+    if (!roll || conteudo.querySelector(".sg-topo")) return;
+    const flavor = roll.querySelector(".dice-flavor");
+    if (!flavor || !/^\s*sangrando\s*$/.test(normalizar(flavor.textContent))) return;
+    let nome = "";
+    try {
+      const sp = message?.speaker ?? {};
+      nome = (sp.token && canvas?.scene?.tokens?.get(sp.token)?.name) || (sp.actor && game.actors.get(sp.actor)?.name) || "";
+      if (!nome) {
+        const f = JSON.stringify(message?.flags ?? {});
+        const m = f.match(/"(?:actorId|actor)":"([A-Za-z0-9]{16})"/);
+        nome = (m && game.actors.get(m[1])?.name) || "";
+      }
+    } catch (err) { nome = ""; }
+    element.classList.add("t20ah-card-message", "t20ah-sangra-msg");
+    // as cores da mensagem (que vêm da cor do usuário) passam a seguir o vermelho do card
+    for (const v of ["--cor-user", "--t20a-chat-cor", "--t20a-chat-cor-marca", "--t20a-chat-cor-original"]) element.style.setProperty(v, "#e5484d");
+    const card = document.createElement("div");
+    card.className = "t20ah-card";
+    card.style.setProperty("--cor", "#e5484d");
+    card.innerHTML = `<div class="tc-topo"><i class="fa-solid fa-droplet tc-ico"></i><div class="tc-tit"><small>Perda de PV</small><strong>Sangrando${nome ? `: ${esc(nome)}` : ""}</strong></div></div>`;
+    card.appendChild(roll); // a rolagem segue o padrão das outras rolagens (fórmula, resultado e botões de dano)
+    conteudo.replaceChildren(card);
+  });
+}
+
+// Visão e Camuflagem: com a opção ligada, os hooks do recurso são registrados (ainda dentro do init, depois das configurações)
+Hooks.once("init", () => {
+  try {
+    if (game.settings.get(ID, "visaoAtiva")) {
+      ativarVisao();
+    }
+  } catch (err) { console.error(`${ID} | não foi possível ativar a Visão e Camuflagem`, err); }
+});
+
+/* Condições base do Tormenta20: coloca o texto do livro como descrição dos efeitos de status do sistema */
+function descricaoDaCondicao(nome) {
+  const n = semAcento(String(nome ?? "")).trim();
+  const c = CONDICOES_T20.find((x) => semAcento(x.nome).trim() === n);
+  return c ? `<p>${esc(c.desc).replace(/\n/g, "<br>")}</p>` : null;
+}
+Hooks.once("setup", () => {
+  try {
+    for (const e of CONFIG.statusEffects ?? []) {
+      let nome = e.name ?? e.label ?? "";
+      try { nome = game.i18n.localize(nome); } catch (err) { /* usa o nome cru */ }
+      const d = descricaoDaCondicao(nome);
+      if (d) e.description = d;
+    }
+  } catch (err) { console.warn(`${ID} | descrições das condições`, err); }
+});
+// efeito criado a partir de uma condição sem descrição (ou com a descrição vazia) recebe o texto do livro
+Hooks.on("preCreateActiveEffect", (efeito) => {
+  try {
+    if (efeito.description && String(efeito.description).replace(/<[^>]*>/g, "").trim()) return;
+    const d = descricaoDaCondicao(efeito.name ?? efeito.label);
+    if (d) efeito.updateSource({ description: d });
+  } catch (err) { /* ignora */ }
+});

@@ -229,6 +229,12 @@ export const CATEGORIAS_ACOES = [
         desc: "Você mira em um alvo que possa ver, dentro do alcance de sua arma. Isso anula a penalidade de –5 em testes de Pontaria realizados neste turno contra aquele alvo caso ele esteja engajado em combate corpo a corpo."
       },
       {
+        nome: "Visão Mística",
+        requer: "visaoMistica",
+        especial: "visaoMistica",
+        desc: "Você gasta uma ação de movimento para descobrir se uma criatura que você possa perceber, em alcance médio, é capaz de lançar magias e qual é a aura gerada pelas magias de círculo mais alto que ela pode lançar. Marque a criatura com a tecla T (ou passe o mouse sobre ela) antes de usar. O resultado vai por sussurro para você e para o Mestre."
+      },
+      {
         nome: "Natação",
         pericia: "atle",
         cd: "10, 15 ou 20+",
